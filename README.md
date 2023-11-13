@@ -3,3 +3,9 @@
 - 要求：打印被调用函数的名称和行号
 - 函数指针：
   - 计算 出可能调用的函数 不考虑当函数指针被 Store 到 memory 中的情况
+
+# 测试
+./build/llvmassignment temp.bc
+
+- 编译.bc 文件
+clang -c -O0 -g3 -emit-llvm a.c -o a.bc 
