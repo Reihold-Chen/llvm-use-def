@@ -12,9 +12,11 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include <cassert>
 #include <llvm/Bitcode/BitcodeReader.h>
 #include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/IR/Function.h>
+#include <llvm/IR/Instructions.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IRReader/IRReader.h>
@@ -25,6 +27,7 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Transforms/Scalar.h>
 #include <llvm/Transforms/Utils.h>
+#include <set>
 
 using namespace llvm;
 static ManagedStatic<LLVMContext> GlobalContext;
@@ -53,18 +56,88 @@ struct FuncPtrPass : public ModulePass {
   static char ID; // Pass identification, replacement for typeid
   FuncPtrPass() : ModulePass(ID) {}
 
-  // <loc, func> loc: call instruction, func: called function
-  std::map<int, std::set<StringRef>> call_list;
-  std::map<int, std::set<Value *>> _call_list;
+  //
+  std::set<StringRef> call_list;
+  std::set<Value *> _call_list;
+
+  // <loc, callee> loc: call instruction, callee: called function
+  std::map<unsigned, std::set<StringRef>> insts_call_lists;
+  std::map<unsigned, std::set<Value *>> _insts_call_lists;
+
+  // show the result
+  void display_call_list(unsigned line) {
+    errs() << line << " : ";
+    auto it = this->call_list.begin();
+    auto ie = this->call_list.end();
+    if (it != ie) {
+      errs() << *it;
+      ++it;
+    }
+    for (; it != ie; ++it) {
+      errs() << ", " << *it;
+    }
+    errs() << "\n";
+  }
+
+  void getArgFuncptr(Argument *argument){
+    // TODO
+  };
+
+  void getPhiNodeFuncptr(PHINode *phi_node){
+    // TODO
+  };
+
+  void getCallreturnFuncptr(CallInst *callinst){
+    // TODO
+  };
+
+  void getDirectFuncptr(CallInst *callinst) {
+    Function *callee = callinst->getCalledFunction();
+    call_list.insert(callee->getName());
+    _call_list.insert(callee);
+  };
+
+  void getDirectCallee(CallInst *callinst) { getDirectFuncptr(callinst); }
+
+  void getIndirectCallee(CallInst *callinst) {
+    Value *funcptr = callinst->getCalledValue();
+    if (Argument *argument = dyn_cast<Argument>(funcptr)) {
+      getArgFuncptr(argument);
+    } else if (PHINode *phi_node = dyn_cast<PHINode>(funcptr)) {
+      getPhiNodeFuncptr(phi_node);
+    } else if (CallInst *call_inst = dyn_cast<CallInst>(funcptr)) {
+      // the function pointer is a call intruction,recursively process
+      getCallreturnFuncptr(call_inst);
+    }
+  };
 
   bool runOnModule(Module &M) override {
     for (Module::iterator func = M.begin(); func != M.end(); func++) {
       for (Function::iterator bb = func->begin(); bb != func->end(); bb++) {
         for (BasicBlock::iterator inst = bb->begin(); inst != bb->end(); inst++) {
+          if (CallInst *call = dyn_cast<CallInst>(inst)) {
+            Function *callee = call->getCalledFunction();
+            if (callee == NULL) {
+              getIndirectCallee(call);
+            } else if (callee->isIntrinsic()) {
+              continue;
+            } else {
+              assert(isa<Function>(callee));
+              getDirectCallee(call);
+            }
+            // 将调用记录存入insts_call_lists和_insts_call_lists
+            // 展示结果
+            unsigned line = call->getDebugLoc().getLine();
+            this->insts_call_lists[line] = this->call_list;
+            this->_insts_call_lists[line] = this->_call_list;
+            display_call_list(line);
+            this->call_list.clear();
+            this->_call_list.clear();
+          }
         }
       }
     }
-  }
+  };
 };
 
 char FuncPtrPass::ID = 0;

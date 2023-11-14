@@ -15,8 +15,8 @@ OBJ = ./tests
 DEP = ./tests/dep
 
 #编译器的选项
-# CFLAGS += -emit-llvm -O0 -g3
-CFLAGS += -emit-llvm -O0
+CFLAGS += -emit-llvm -O0 -g3
+# CFLAGS += -emit-llvm -O0
 
 #后面的内容都不需要修改
 CXX_SOURCES = $(foreach dir,$(SUBDIR), $(wildcard $(dir)/*.$(EXTENSION)))
@@ -33,7 +33,7 @@ test: $(CXX_OBJECTS) $(ANALYSING_TOOL)
 
 
 $(ANALYSING_TOOL): src/use-def.cpp
-	@echo "rebuild $(ANALYSING_TOOL) .."
+	@echo "\033[33m rebuild $(ANALYSING_TOOL) .. \033[0m"
 	@cd build && make && cd ..
 	@echo "\033[32m build $(ANALYSING_TOOL) successed \033[0m"
 
@@ -41,8 +41,7 @@ $(ANALYSING_TOOL): src/use-def.cpp
 $(OBJ)/%.bc: $(SUBDIR)/%.$(EXTENSION)
 	@echo $< "is compling into" $@
 	@$(CC) -Xclang -disable-O0-optnone -c $(CFLAGS) $< -o $@
-	@opt -mem2reg $@ -o $@
-	@llvm-dis $@ -o $(subst .bc,.ll,$@)
+	@opt -S -mem2reg $@ -o $(subst .bc,.opt.ll,$@)
 	@echo $< "\033[32m complied successed! \033[0m"
 
 .PHONY:clean
