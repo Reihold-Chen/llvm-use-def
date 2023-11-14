@@ -13,14 +13,16 @@ SUBDIR = tests
 OBJ = ./tests
 #.d文件存放路径
 DEP = ./tests/dep
-	
+
 #编译器的选项
-CFLAGS += -emit-llvm -O0 -g3 
- 
+# CFLAGS += -emit-llvm -O0 -g3
+CFLAGS += -emit-llvm -O0
+
 #后面的内容都不需要修改
 CXX_SOURCES = $(foreach dir,$(SUBDIR), $(wildcard $(dir)/*.$(EXTENSION)))
 CXX_OBJECTS = $(patsubst  %.$(EXTENSION), $(OBJ)/%.bc, $(notdir $(CXX_SOURCES)))
-DEP_FILES  = $(patsubst  %.$(EXTENSION), $(DEP)/%.d, $(notdir $(CXX_SOURCES)))
+CXX_IR = $(patsubst  %.$(EXTENSION), $(OBJ)/%.ll, $(notdir $(CXX_SOURCES)))
+CXX_LOG = $(patsubst  %.$(EXTENSION), $(OBJ)/%.log, $(notdir $(CXX_SOURCES)))
 
 # 对所有的.bc 文件使用分析工具进行分析
 test: $(CXX_OBJECTS) $(ANALYSING_TOOL)
@@ -30,7 +32,7 @@ test: $(CXX_OBJECTS) $(ANALYSING_TOOL)
 		echo "\033[32m $(file) analysing successed \033[0m"; )
 
 
-$(ANALYSING_TOOL): src/use-def.cpp 
+$(ANALYSING_TOOL): src/use-def.cpp
 	@echo "rebuild $(ANALYSING_TOOL) .."
 	@cd build && make && cd ..
 	@echo "\033[32m build $(ANALYSING_TOOL) successed \033[0m"
@@ -38,9 +40,11 @@ $(ANALYSING_TOOL): src/use-def.cpp
 #自定义补充规则, gnu make 自带的规则库无法推导, 告诉make工具如何生成.bc文件
 $(OBJ)/%.bc: $(SUBDIR)/%.$(EXTENSION)
 	@echo $< "is compling into" $@
-	@$(CC) -c  $(CFLAGS) $< -o $@
-	@echo $< "\033[32m complied successed! \033[0m"	
+	@$(CC) -Xclang -disable-O0-optnone -c $(CFLAGS) $< -o $@
+	@opt -mem2reg $@ -o $@
+	@llvm-dis $@ -o $(subst .bc,.ll,$@)
+	@echo $< "\033[32m complied successed! \033[0m"
 
 .PHONY:clean
 clean:
-	@-rm  -f  $(CXX_OBJECTS)
+	@-rm  -f  $(CXX_OBJECTS) $(CXX_IR) $(CXX_LOG)

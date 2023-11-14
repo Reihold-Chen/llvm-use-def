@@ -12,96 +12,87 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include <llvm/Support/CommandLine.h>
-#include <llvm/IRReader/IRReader.h>
-#include <llvm/IR/LLVMContext.h>
-#include <llvm/Support/SourceMgr.h>
-#include <llvm/IR/LegacyPassManager.h>
-#include <llvm/Support/ToolOutputFile.h>
-
-#include <llvm/Transforms/Scalar.h>
-#include <llvm/Transforms/Utils.h>
-
-#include <llvm/IR/Function.h>
-#include <llvm/Pass.h>
-#include <llvm/Support/raw_ostream.h>
-
 #include <llvm/Bitcode/BitcodeReader.h>
 #include <llvm/Bitcode/BitcodeWriter.h>
-
+#include <llvm/IR/Function.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/LegacyPassManager.h>
+#include <llvm/IRReader/IRReader.h>
+#include <llvm/Pass.h>
+#include <llvm/Support/CommandLine.h>
+#include <llvm/Support/SourceMgr.h>
+#include <llvm/Support/ToolOutputFile.h>
+#include <llvm/Support/raw_ostream.h>
+#include <llvm/Transforms/Scalar.h>
+#include <llvm/Transforms/Utils.h>
 
 using namespace llvm;
 static ManagedStatic<LLVMContext> GlobalContext;
 static LLVMContext &getGlobalContext() { return *GlobalContext; }
-/* In LLVM 5.0, when  -O0 passed to clang , the functions generated with clang will
- * have optnone attribute which would lead to some transform passes disabled, like mem2reg.
+/* In LLVM 5.0, when  -O0 passed to clang , the functions generated with clang
+ * will have optnone attribute which would lead to some transform passes
+ * disabled, like mem2reg.
  */
-struct EnableFunctionOptPass: public FunctionPass {
-    static char ID;
-    EnableFunctionOptPass():FunctionPass(ID){}
-    bool runOnFunction(Function & F) override{
-        if(F.hasFnAttribute(Attribute::OptimizeNone))
-        {
-            F.removeFnAttr(Attribute::OptimizeNone);
-        }
-        return true;
+struct EnableFunctionOptPass : public FunctionPass {
+  static char ID;
+  EnableFunctionOptPass() : FunctionPass(ID) {}
+  bool runOnFunction(Function &F) override {
+    if (F.hasFnAttribute(Attribute::OptimizeNone)) {
+      F.removeFnAttr(Attribute::OptimizeNone);
     }
+    return true;
+  }
 };
 
-char EnableFunctionOptPass::ID=0;
+char EnableFunctionOptPass::ID = 0;
 
-	
 ///!TODO TO BE COMPLETED BY YOU FOR ASSIGNMENT 2
-///Updated 11/10/2017 by fargo: make all functions
-///processed by mem2reg before this pass.
+/// Updated 11/10/2017 by fargo: make all functions
+/// processed by mem2reg before this pass.
 struct FuncPtrPass : public ModulePass {
   static char ID; // Pass identification, replacement for typeid
   FuncPtrPass() : ModulePass(ID) {}
 
-  
+  // <loc, func> loc: call instruction, func: called function
+  std::map<int, std::set<StringRef>> call_list;
+  std::map<int, std::set<Value *>> _call_list;
+
   bool runOnModule(Module &M) override {
-    errs() << "Hello: ";
-    errs().write_escaped(M.getName()) << '\n';
-    M.dump();
-    errs()<<"------------------------------\n";
-    return false;
+    for (Module::iterator func = M.begin(); func != M.end(); func++) {
+      for (Function::iterator bb = func->begin(); bb != func->end(); bb++) {
+        for (BasicBlock::iterator inst = bb->begin(); inst != bb->end(); inst++) {
+        }
+      }
+    }
   }
 };
-
 
 char FuncPtrPass::ID = 0;
 static RegisterPass<FuncPtrPass> X("funcptrpass", "Print function call instruction");
 
-static cl::opt<std::string>
-InputFilename(cl::Positional,
-              cl::desc("<filename>.bc"),
-              cl::init(""));
-
+static cl::opt<std::string> InputFilename(cl::Positional, cl::desc("<filename>.bc"), cl::init(""));
 
 int main(int argc, char **argv) {
-   LLVMContext &Context = getGlobalContext();
-   SMDiagnostic Err;
-   // Parse the command line to read the Inputfilename
-   cl::ParseCommandLineOptions(argc, argv,
-                              "FuncPtrPass \n My first LLVM too which does not do much.\n");
+  LLVMContext &Context = getGlobalContext();
+  SMDiagnostic Err;
+  // Parse the command line to read the Inputfilename
+  cl::ParseCommandLineOptions(argc, argv, "FuncPtrPass \n My first LLVM too which does not do much.\n");
 
+  // Load the input module
+  std::unique_ptr<Module> M = parseIRFile(InputFilename, Err, Context);
+  if (!M) {
+    Err.print(argv[0], errs());
+    return 1;
+  }
 
-   // Load the input module
-   std::unique_ptr<Module> M = parseIRFile(InputFilename, Err, Context);
-   if (!M) {
-      Err.print(argv[0], errs());
-      return 1;
-   }
+  llvm::legacy::PassManager Passes;
 
-   llvm::legacy::PassManager Passes;
-   	
-   ///Remove functions' optnone attribute in LLVM5.0
-   Passes.add(new EnableFunctionOptPass());
-   ///Transform it to SSA
-   Passes.add(llvm::createPromoteMemoryToRegisterPass());
+  /// Remove functions' optnone attribute in LLVM5.0
+  Passes.add(new EnableFunctionOptPass());
+  /// Transform it to SSA
+  Passes.add(llvm::createPromoteMemoryToRegisterPass());
 
-   /// Your pass to print Function and Call Instructions
-   Passes.add(new FuncPtrPass());
-   Passes.run(*M.get());
+  /// Your pass to print Function and Call Instructions
+  Passes.add(new FuncPtrPass());
+  Passes.run(*M.get());
 }
-

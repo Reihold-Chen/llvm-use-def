@@ -1,0 +1,22 @@
+# See https://pre-commit.com for more information
+# See https://pre-commit.com/hooks.html for more hooks
+repos:
+-   repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v3.2.0
+    hooks:
+    -   id: trailing-whitespace
+        files: 'src/.*\.(cpp|hpp|c|h)$'
+    -   id: end-of-file-fixer
+        files: 'src/.*\.(cpp|hpp|c|h)$'
+    -   id: check-yaml
+        files: 'src/.*\.(cpp|hpp|c|h)$'
+    -   id: check-added-large-files
+        files: 'src/.*\.(cpp|hpp|c|h)$'
+-   repo: local
+    hooks:
+    -   id: clang-format
+        name: clang-format
+        description: Format files with ClangFormat.
+        entry: bash ./tools/clang_format.hook -i
+        language: system
+        files: 'src/.*\.(cpp|hpp|c|h)$'
