@@ -56,7 +56,7 @@ struct FuncPtrPass : public ModulePass {
   static char ID; // Pass identification, replacement for typeid
   FuncPtrPass() : ModulePass(ID) {}
 
-  //
+  // 待分析IR汇编程序中一个call指令的所有可能的被调用函数，每分析完一个call inst清空
   std::set<StringRef> call_list;
   std::set<Value *> _call_list;
 
@@ -79,25 +79,40 @@ struct FuncPtrPass : public ModulePass {
     errs() << "\n";
   }
 
+  void getDirectFuncptr(Function *callee) {
+    call_list.insert(callee->getName());
+    _call_list.insert(callee);
+  };
+
   void getArgFuncptr(Argument *argument){
     // TODO
   };
 
-  void getPhiNodeFuncptr(PHINode *phi_node){
-    // TODO
+  void getPhiNodeFuncptr(PHINode *phi_node) {
+    for (Value *incoming : phi_node->incoming_values()) {
+      if (Function *func = dyn_cast<Function>(incoming)) {
+        getDirectFuncptr(func);
+      } else if (Argument *argument = dyn_cast<Argument>(incoming)) {
+        getArgFuncptr(argument);
+      } else if (PHINode *phi_node = dyn_cast<PHINode>(incoming)) {
+        getPhiNodeFuncptr(phi_node);
+      } else if (CallInst *call_inst = dyn_cast<CallInst>(incoming)) {
+        // the function pointer is a call intruction return value,
+        // recursively process
+        getCallreturnFuncptr(call_inst);
+      }
+    }
   };
 
   void getCallreturnFuncptr(CallInst *callinst){
     // TODO
   };
 
-  void getDirectFuncptr(CallInst *callinst) {
+  void getDirectCallee(CallInst *callinst) {
     Function *callee = callinst->getCalledFunction();
-    call_list.insert(callee->getName());
-    _call_list.insert(callee);
-  };
-
-  void getDirectCallee(CallInst *callinst) { getDirectFuncptr(callinst); }
+    assert(callee != NULL);
+    getDirectFuncptr(callee);
+  }
 
   void getIndirectCallee(CallInst *callinst) {
     Value *funcptr = callinst->getCalledValue();
@@ -137,6 +152,8 @@ struct FuncPtrPass : public ModulePass {
         }
       }
     }
+    // analysis finished，no modification, return false
+    return false;
   };
 };
 
