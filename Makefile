@@ -16,12 +16,13 @@ DEP = ./tests/dep
 
 #编译器的选项
 CFLAGS += -emit-llvm -O0 -g3
-# CFLAGS += -emit-llvm -O0
+CFLAGS_NO_DEBUG += -emit-llvm -O0
 
 #后面的内容都不需要修改
 CXX_SOURCES = $(foreach dir,$(SUBDIR), $(wildcard $(dir)/*.$(EXTENSION)))
 CXX_OBJECTS = $(patsubst  %.$(EXTENSION), $(OBJ)/%.bc, $(notdir $(CXX_SOURCES)))
-CXX_IR = $(patsubst  %.$(EXTENSION), $(OBJ)/%.ll, $(notdir $(CXX_SOURCES)))
+CXX_OBJECTS_NODEBUG = $(patsubst  %.$(EXTENSION), $(OBJ)/%.opt.bc, $(notdir $(CXX_SOURCES)))
+CXX_IR = $(patsubst  %.$(EXTENSION), $(OBJ)/%.opt.ll, $(notdir $(CXX_SOURCES)))
 CXX_LOG = $(patsubst  %.$(EXTENSION), $(OBJ)/%.log, $(notdir $(CXX_SOURCES)))
 
 # 对所有的.bc 文件使用分析工具进行分析
@@ -41,9 +42,10 @@ $(ANALYSING_TOOL): src/use-def.cpp
 $(OBJ)/%.bc: $(SUBDIR)/%.$(EXTENSION)
 	@echo $< "is compling into" $@
 	@$(CC) -Xclang -disable-O0-optnone -c $(CFLAGS) $< -o $@
-	@opt -S -mem2reg $@ -o $(subst .bc,.opt.ll,$@)
+	@$(CC) -Xclang -disable-O0-optnone -c $(CFLAGS_NO_DEBUG) $< -o $(subst .bc,.opt.bc,$@)
+	@opt -S -mem2reg $(subst .bc,.opt.bc,$@) -o $(subst .bc,.opt.ll,$@)
 	@echo $< "\033[32m complied successed! \033[0m"
 
 .PHONY:clean
 clean:
-	@-rm  -f  $(CXX_OBJECTS) $(CXX_IR) $(CXX_LOG)
+	@-rm  -f  $(CXX_OBJECTS) ${CXX_OBJECTS_NODEBUG} $(CXX_IR) $(CXX_LOG)

@@ -56,7 +56,7 @@ struct FuncPtrPass : public ModulePass {
   static char ID; // Pass identification, replacement for typeid
   FuncPtrPass() : ModulePass(ID) {}
 
-  //
+  // 待分析IR汇编程序中一个call指令的所有可能的被调用函数，每分析完一个call inst清空
   std::set<StringRef> call_list;
   std::set<Value *> _call_list;
 
@@ -79,6 +79,11 @@ struct FuncPtrPass : public ModulePass {
     errs() << "\n";
   }
 
+  void getDirectFuncptr(Function *callee) {
+    call_list.insert(callee->getName());
+    _call_list.insert(callee);
+  };
+
   void getArgFuncptr(Argument *argument){
     // TODO
   };
@@ -91,13 +96,11 @@ struct FuncPtrPass : public ModulePass {
     // TODO
   };
 
-  void getDirectFuncptr(CallInst *callinst) {
+  void getDirectCallee(CallInst *callinst) {
     Function *callee = callinst->getCalledFunction();
-    call_list.insert(callee->getName());
-    _call_list.insert(callee);
-  };
-
-  void getDirectCallee(CallInst *callinst) { getDirectFuncptr(callinst); }
+    assert(callee != NULL);
+    getDirectFuncptr(callee);
+  }
 
   void getIndirectCallee(CallInst *callinst) {
     Value *funcptr = callinst->getCalledValue();
@@ -137,6 +140,8 @@ struct FuncPtrPass : public ModulePass {
         }
       }
     }
+    // analysis finished，no modification, return false
+    return false;
   };
 };
 
