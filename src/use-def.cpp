@@ -84,8 +84,26 @@ struct FuncPtrPass : public ModulePass {
     _call_list.insert(callee);
   };
 
-  void getArgFuncptr(Argument *argument){
-    // TODO
+  void getArgFuncptr(Argument *argument) {
+    unsigned offset = argument->getArgNo();
+    // get its parent caller to get the Actual function pointer parameter
+    Function *parent_function = argument->getParent();
+    for (User *U : parent_function->users()) {
+      if (CallInst *call_inst = dyn_cast<CallInst>(U)) {
+        Value *funcptr = call_inst->getArgOperand(offset);
+        if (Function *func = dyn_cast<Function>(funcptr)) {
+          getDirectFuncptr(func);
+        } else if (Argument *argument = dyn_cast<Argument>(funcptr)) {
+          getArgFuncptr(argument);
+        } else if (PHINode *phi_node = dyn_cast<PHINode>(funcptr)) {
+          getPhiNodeFuncptr(phi_node);
+        } else if (CallInst *call_inst = dyn_cast<CallInst>(funcptr)) {
+          // the function pointer is a call intruction return value,
+          // recursively process
+          getCallreturnFuncptr(call_inst);
+        }
+      }
+    }
   };
 
   void getPhiNodeFuncptr(PHINode *phi_node) {

@@ -21,13 +21,13 @@ int moo(char x, int op1, int op2) {
     int (*s_fptr)(int, int) = minus;
     int (* (*goo_ptr)(int, int, int (*)(int, int), int(*)(int, int)))(int,int)=clever1;
 
-    int (*t_fptr)(int,int) = goo_ptr(op1, op2, s_fptr, a_fptr); 
+    int (*t_fptr)(int,int) = goo_ptr(op1, op2, s_fptr, a_fptr);
     t_fptr(op1, op2);
-    
+
     return 0;
 }
 
 // 14 : foo
 // 17 : clever
 // 24 : clever1
-// 25 : minus
+// 25 : minus fix=> plus

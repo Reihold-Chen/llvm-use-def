@@ -123,7 +123,7 @@ struct FuncPtrPass : public FunctionPass {
   // process the function pointer that is passed by argument
   void getArgFuncptr(Argument *argument) {
     unsigned offset = argument->getArgNo();
-    // get its parent caller
+    // get its parent caller 函数定义
     Function *parent = argument->getParent();
     // 函数的使用者，从而找到所有传入的实参
     for (User *U : parent->users()) {
@@ -150,6 +150,7 @@ struct FuncPtrPass : public FunctionPass {
           getArgFuncptr(_argument);
         }
       } else if (PHINode *phi_node = dyn_cast<PHINode>(U)) {
+        // TODO 这里没看懂
         for (User *U : phi_node->users()) {
           if (CallInst *call_inst = dyn_cast<CallInst>(U)) {
             Value *v = call_inst->getOperand(offset);

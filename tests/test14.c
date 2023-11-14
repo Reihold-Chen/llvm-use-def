@@ -28,13 +28,12 @@ int moo(char x, int op1, int op2) {
         goo_ptr=clever;
     }
 
-    t_fptr = goo_ptr(op1, op2, s_fptr, a_fptr); 
+    t_fptr = goo_ptr(op1, op2, s_fptr, a_fptr);
     t_fptr(op1, op2);
-    
+
     return 0;
 }
 
-
-// 24 : foo  
+// 24 : foo
 // 31 : clever,foo
-// 32 : plus
+// 32 : plus(准确的情况)，按照目前的分析算法 plus + mius 也对
