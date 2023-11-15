@@ -13,9 +13,11 @@
 //===----------------------------------------------------------------------===//
 
 #include <cassert>
+#include <iostream>
 #include <llvm/Bitcode/BitcodeReader.h>
 #include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/IR/Function.h>
+#include <llvm/IR/InstIterator.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/LegacyPassManager.h>
@@ -47,6 +49,168 @@ struct EnableFunctionOptPass : public FunctionPass {
   }
 };
 
+class getfuncPtrs {
+private:
+  std::set<Function *> call_list;
+  CallInst *callinst;
+
+public:
+  getfuncPtrs(CallInst *inst) : callinst(inst), call_list({}){};
+  ~getfuncPtrs(){};
+  void getDirectFuncptr(Function *callee);
+  void getArgFuncptr(Argument *argument);
+  void getPhiNodeFuncptr(PHINode *phi_node);
+  void getCallreturnFuncptr(CallInst *callinst);
+
+  void getDirectCallee(CallInst *callinst);
+  void getIndirectCallee(CallInst *callinst);
+
+  std::set<Function *> analysis();
+};
+
+void getfuncPtrs::getDirectFuncptr(Function *callee) { this->call_list.insert(callee); };
+
+void getfuncPtrs::getArgFuncptr(Argument *argument) {
+  unsigned offset = argument->getArgNo();
+  // get its parent caller to get the Actual function pointer parameter
+  Function *parent_function = argument->getParent();
+  // llvm::errs() << "parent_function: " << parent_function->getName() << "\n";
+  for (auto &U : parent_function->uses()) {
+    // User 虽然逻辑上必须是函数，但是在代码中这个函数可能是phi的结果，
+    // 也可能是call的参数，也可能是call的函数指针返回值
+    // 具体表现在 dyn_cast<CallInst>(U) dyn_cast<PHINode>(U) dyn_cast<Argument>(U)
+
+    // 因此，先找到这个调用的函数是谁，再根据函数找到实参
+    // llvm::errs() << "user: " << *U.getUser() << "\n";
+    if (CallInst *call_inst = dyn_cast<CallInst>(U.getUser())) {
+      // llvm::errs() << "call-inst: " << *call_inst << "\n";
+      Value *funcptr = call_inst->getArgOperand(offset);
+      if (Function *func = dyn_cast<Function>(funcptr)) {
+        // llvm::errs() << "func: " << func->getName() << "\n";
+        this->getDirectFuncptr(func);
+      } else if (Argument *argument = dyn_cast<Argument>(funcptr)) {
+        this->getArgFuncptr(argument);
+      } else if (PHINode *phi_node = dyn_cast<PHINode>(funcptr)) {
+        this->getPhiNodeFuncptr(phi_node);
+      } else if (CallInst *call_inst = dyn_cast<CallInst>(funcptr)) {
+        // the function pointer is a call intruction return value,
+        // recursively process
+        this->getCallreturnFuncptr(call_inst);
+      }
+    }
+  }
+};
+
+void getfuncPtrs::getPhiNodeFuncptr(PHINode *phi_node) {
+  for (Value *incoming : phi_node->incoming_values()) {
+    if (Function *func = dyn_cast<Function>(incoming)) {
+      this->getDirectFuncptr(func);
+    } else if (Argument *argument = dyn_cast<Argument>(incoming)) {
+      this->getArgFuncptr(argument);
+    } else if (PHINode *phi_node = dyn_cast<PHINode>(incoming)) {
+      this->getPhiNodeFuncptr(phi_node);
+    } else if (CallInst *call_inst = dyn_cast<CallInst>(incoming)) {
+      // the function pointer is a call intruction return value,
+      // recursively process
+      this->getCallreturnFuncptr(call_inst);
+    }
+  }
+};
+
+void getfuncPtrs::getCallreturnFuncptr(CallInst *callinst) {
+
+  // 首先判断被调用的函数指向谁
+  getfuncPtrs getfuncptrs(callinst);
+  std::set<Function *> call_list = getfuncptrs.analysis();
+  for (auto func : call_list) {
+    // llvm::errs() << "callreturn: " << func->getName() << "\n";
+  }
+  // 保存call value，用于后续恢复
+  Value *originCallValue = callinst->getCalledValue();
+  // 知道被调用的函数是谁后判断函数中的返回值指向谁
+  for (Function *callee : call_list) {
+    callinst->setCalledFunction(callee);
+    for (inst_iterator inst = inst_begin(callee); inst != inst_end(callee); inst++) {
+      if (ReturnInst *ret = dyn_cast<ReturnInst>(&*inst)) {
+        // llvm::errs() << "ret-inst: " << *ret << "\n";
+        Value *ret_val = ret->getReturnValue();
+        if (Function *func = dyn_cast<Function>(ret_val)) {
+          this->getDirectFuncptr(func);
+        } else if (Argument *argument = dyn_cast<Argument>(ret_val)) {
+          // llvm::errs() << "argument: " << *argument << "\n";
+          this->getArgFuncptr(argument);
+        } else if (PHINode *phi_node = dyn_cast<PHINode>(ret_val)) {
+          this->getPhiNodeFuncptr(phi_node);
+        } else if (CallInst *call_inst = dyn_cast<CallInst>(ret_val)) {
+          // the function pointer is a call intruction return value,
+          // recursively process
+          this->getCallreturnFuncptr(call_inst);
+        }
+      }
+    }
+  }
+  // 创建一个新的CallInst来替换原始的CallInst
+  std::vector<Value *> args(callinst->arg_begin(), callinst->arg_end());
+  CallInst *newCallInst = CallInst::Create(originCallValue, args, "", callinst);
+
+  // 用新的CallInst替换原始的CallInst
+  callinst->replaceAllUsesWith(newCallInst);
+  callinst->eraseFromParent();
+};
+
+void getfuncPtrs::getDirectCallee(CallInst *callinst) {
+  Function *callee = callinst->getCalledFunction();
+  assert(callee != NULL);
+  getDirectFuncptr(callee);
+};
+
+void getfuncPtrs::getIndirectCallee(CallInst *callinst) {
+  Value *funcptr = callinst->getCalledValue();
+  if (Argument *argument = dyn_cast<Argument>(funcptr)) {
+    this->getArgFuncptr(argument);
+  } else if (PHINode *phi_node = dyn_cast<PHINode>(funcptr)) {
+    this->getPhiNodeFuncptr(phi_node);
+  } else if (CallInst *call_inst = dyn_cast<CallInst>(funcptr)) {
+    // the function pointer is a call intruction,recursively process
+    this->getCallreturnFuncptr(call_inst);
+  }
+};
+
+// TODO 优化结果展示逻辑
+std::set<Function *> getfuncPtrs::analysis() {
+  Function *callee = this->callinst->getCalledFunction();
+  if (callee == NULL) {
+    this->getIndirectCallee(this->callinst);
+
+  } else if (callee->isIntrinsic()) {
+    // do nothing
+  } else {
+    assert(isa<Function>(callee));
+    this->getDirectCallee(this->callinst);
+  }
+  return this->call_list;
+};
+
+std::set<Function *> get_call_list(CallInst *callinst) {
+  getfuncPtrs getfuncptrs(callinst);
+  return getfuncptrs.analysis();
+};
+
+// show the result
+void display_call_list(unsigned line, const std::set<Function *> &call_list) {
+  errs() << line << " : ";
+  auto it = call_list.begin();
+  auto ie = call_list.end();
+  if (it != ie) {
+    errs() << (*it)->getName();
+    ++it;
+  }
+  for (; it != ie; ++it) {
+    errs() << ", " << (*it)->getName();
+  }
+  errs() << "\n";
+}
+
 char EnableFunctionOptPass::ID = 0;
 
 ///!TODO TO BE COMPLETED BY YOU FOR ASSIGNMENT 2
@@ -56,93 +220,9 @@ struct FuncPtrPass : public ModulePass {
   static char ID; // Pass identification, replacement for typeid
   FuncPtrPass() : ModulePass(ID) {}
 
-  // 待分析IR汇编程序中一个call指令的所有可能的被调用函数，每分析完一个call inst清空
-  std::set<StringRef> call_list;
-  std::set<Value *> _call_list;
-
   // <loc, callee> loc: call instruction, callee: called function
-  std::map<unsigned, std::set<StringRef>> insts_call_lists;
-  std::map<unsigned, std::set<Value *>> _insts_call_lists;
-
-  // show the result
-  void display_call_list(unsigned line) {
-    errs() << line << " : ";
-    auto it = this->call_list.begin();
-    auto ie = this->call_list.end();
-    if (it != ie) {
-      errs() << *it;
-      ++it;
-    }
-    for (; it != ie; ++it) {
-      errs() << ", " << *it;
-    }
-    errs() << "\n";
-  }
-
-  void getDirectFuncptr(Function *callee) {
-    call_list.insert(callee->getName());
-    _call_list.insert(callee);
-  };
-
-  void getArgFuncptr(Argument *argument) {
-    unsigned offset = argument->getArgNo();
-    // get its parent caller to get the Actual function pointer parameter
-    Function *parent_function = argument->getParent();
-    for (User *U : parent_function->users()) {
-      if (CallInst *call_inst = dyn_cast<CallInst>(U)) {
-        Value *funcptr = call_inst->getArgOperand(offset);
-        if (Function *func = dyn_cast<Function>(funcptr)) {
-          getDirectFuncptr(func);
-        } else if (Argument *argument = dyn_cast<Argument>(funcptr)) {
-          getArgFuncptr(argument);
-        } else if (PHINode *phi_node = dyn_cast<PHINode>(funcptr)) {
-          getPhiNodeFuncptr(phi_node);
-        } else if (CallInst *call_inst = dyn_cast<CallInst>(funcptr)) {
-          // the function pointer is a call intruction return value,
-          // recursively process
-          getCallreturnFuncptr(call_inst);
-        }
-      }
-    }
-  };
-
-  void getPhiNodeFuncptr(PHINode *phi_node) {
-    for (Value *incoming : phi_node->incoming_values()) {
-      if (Function *func = dyn_cast<Function>(incoming)) {
-        getDirectFuncptr(func);
-      } else if (Argument *argument = dyn_cast<Argument>(incoming)) {
-        getArgFuncptr(argument);
-      } else if (PHINode *phi_node = dyn_cast<PHINode>(incoming)) {
-        getPhiNodeFuncptr(phi_node);
-      } else if (CallInst *call_inst = dyn_cast<CallInst>(incoming)) {
-        // the function pointer is a call intruction return value,
-        // recursively process
-        getCallreturnFuncptr(call_inst);
-      }
-    }
-  };
-
-  void getCallreturnFuncptr(CallInst *callinst){
-    // TODO
-  };
-
-  void getDirectCallee(CallInst *callinst) {
-    Function *callee = callinst->getCalledFunction();
-    assert(callee != NULL);
-    getDirectFuncptr(callee);
-  }
-
-  void getIndirectCallee(CallInst *callinst) {
-    Value *funcptr = callinst->getCalledValue();
-    if (Argument *argument = dyn_cast<Argument>(funcptr)) {
-      getArgFuncptr(argument);
-    } else if (PHINode *phi_node = dyn_cast<PHINode>(funcptr)) {
-      getPhiNodeFuncptr(phi_node);
-    } else if (CallInst *call_inst = dyn_cast<CallInst>(funcptr)) {
-      // the function pointer is a call intruction,recursively process
-      getCallreturnFuncptr(call_inst);
-    }
-  };
+  // std::map<unsigned, std::set<StringRef>> insts_call_lists;
+  // std::map<unsigned, std::set<Value *>> _insts_call_lists;
 
   bool runOnModule(Module &M) override {
     for (Module::iterator func = M.begin(); func != M.end(); func++) {
@@ -150,22 +230,11 @@ struct FuncPtrPass : public ModulePass {
         for (BasicBlock::iterator inst = bb->begin(); inst != bb->end(); inst++) {
           if (CallInst *call = dyn_cast<CallInst>(inst)) {
             Function *callee = call->getCalledFunction();
-            if (callee == NULL) {
-              getIndirectCallee(call);
-            } else if (callee->isIntrinsic()) {
-              continue;
-            } else {
-              assert(isa<Function>(callee));
-              getDirectCallee(call);
+            if (callee == nullptr || !callee->isIntrinsic()) {
+              std::set<Function *> call_list = get_call_list(call);
+              unsigned line = call->getDebugLoc().getLine();
+              display_call_list(line, call_list);
             }
-            // 将调用记录存入insts_call_lists和_insts_call_lists
-            // 展示结果
-            unsigned line = call->getDebugLoc().getLine();
-            this->insts_call_lists[line] = this->call_list;
-            this->_insts_call_lists[line] = this->_call_list;
-            display_call_list(line);
-            this->call_list.clear();
-            this->_call_list.clear();
           }
         }
       }

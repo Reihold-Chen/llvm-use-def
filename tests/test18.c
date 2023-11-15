@@ -27,9 +27,9 @@ int moo(char x, int op1, int op2) {
     	goo_ptr = foo;
     }
 
-    int (*t_fptr)(int, int) = clever1(goo_ptr, op1, op2, s_fptr, a_fptr); 
+    int (*t_fptr)(int, int) = clever1(goo_ptr, op1, op2, s_fptr, a_fptr);
     t_fptr(op1, op2);
-    
+
     return 0;
 }
 
