@@ -51,12 +51,17 @@ struct EnableFunctionOptPass : public FunctionPass {
 
 class getfuncPtrs {
 private:
-  std::set<Function *> call_list;
+  // 待分析调用对象的Call指令
   CallInst *callinst;
+  // 每一个call inst是一个实例，call_list 由getDirectFuncptr填入
+  std::set<Function *> call_list;
+  // 维护分析过程中的调用栈，便于找到实参传入点
+  std::stack<CallInst *> callstack;
 
 public:
   getfuncPtrs(CallInst *inst) : callinst(inst), call_list({}){};
   ~getfuncPtrs(){};
+
   void getDirectFuncptr(Function *callee);
   void getArgFuncptr(Argument *argument);
   void getPhiNodeFuncptr(PHINode *phi_node);
@@ -72,30 +77,44 @@ void getfuncPtrs::getDirectFuncptr(Function *callee) { this->call_list.insert(ca
 
 void getfuncPtrs::getArgFuncptr(Argument *argument) {
   unsigned offset = argument->getArgNo();
-  // get its parent caller to get the Actual function pointer parameter
-  Function *parent_function = argument->getParent();
-  // llvm::errs() << "parent_function: " << parent_function->getName() << "\n";
-  for (auto &U : parent_function->uses()) {
-    // User 虽然逻辑上必须是函数，但是在代码中这个函数可能是phi的结果，
-    // 也可能是call的参数，也可能是call的函数指针返回值
-    // 具体表现在 dyn_cast<CallInst>(U) dyn_cast<PHINode>(U) dyn_cast<Argument>(U)
 
-    // 因此，先找到这个调用的函数是谁，再根据函数找到实参
-    // llvm::errs() << "user: " << *U.getUser() << "\n";
-    if (CallInst *call_inst = dyn_cast<CallInst>(U.getUser())) {
-      // llvm::errs() << "call-inst: " << *call_inst << "\n";
-      Value *funcptr = call_inst->getArgOperand(offset);
-      if (Function *func = dyn_cast<Function>(funcptr)) {
-        // llvm::errs() << "func: " << func->getName() << "\n";
-        this->getDirectFuncptr(func);
-      } else if (Argument *argument = dyn_cast<Argument>(funcptr)) {
-        this->getArgFuncptr(argument);
-      } else if (PHINode *phi_node = dyn_cast<PHINode>(funcptr)) {
-        this->getPhiNodeFuncptr(phi_node);
-      } else if (CallInst *call_inst = dyn_cast<CallInst>(funcptr)) {
-        // the function pointer is a call intruction return value,
-        // recursively process
-        this->getCallreturnFuncptr(call_inst);
+  // 如果调用栈里面不为空，就说明这个参数是在指定地方被调用的
+  if (!this->callstack.empty()) {
+    CallInst *ci = this->callstack.top();
+    this->callstack.pop();
+    Value *funcptr = ci->getArgOperand(offset);
+    if (Function *func = dyn_cast<Function>(funcptr)) {
+      this->getDirectFuncptr(func);
+    } else if (Argument *argument = dyn_cast<Argument>(funcptr)) {
+      this->getArgFuncptr(argument);
+    } else if (PHINode *phi_node = dyn_cast<PHINode>(funcptr)) {
+      this->getPhiNodeFuncptr(phi_node);
+    } else if (CallInst *call_inst = dyn_cast<CallInst>(funcptr)) {
+      // the function pointer is a call intruction return value,
+      // recursively process
+      this->getCallreturnFuncptr(call_inst);
+    }
+  } else {
+    // get its parent caller to get the Actual function pointer parameter
+    Function *parent_function = argument->getParent();
+    // llvm::errs() << "parent_function: " << parent_function->getName() << "\n";
+    for (auto &U : parent_function->uses()) {
+      // User 虽然逻辑上必须是函数，但是在代码中这个函数可能是phi的结果，
+      // 也可能是call的参数，也可能是call的函数指针返回值
+      if (CallInst *call_inst = dyn_cast<CallInst>(U.getUser())) {
+        // llvm::errs() << "call-inst: " << *call_inst << "\n";
+        Value *funcptr = call_inst->getArgOperand(offset);
+        if (Function *func = dyn_cast<Function>(funcptr)) {
+          this->getDirectFuncptr(func);
+        } else if (Argument *argument = dyn_cast<Argument>(funcptr)) {
+          this->getArgFuncptr(argument);
+        } else if (PHINode *phi_node = dyn_cast<PHINode>(funcptr)) {
+          this->getPhiNodeFuncptr(phi_node);
+        } else if (CallInst *call_inst = dyn_cast<CallInst>(funcptr)) {
+          // the function pointer is a call intruction return value,
+          // recursively process
+          this->getCallreturnFuncptr(call_inst);
+        }
       }
     }
   }
@@ -118,26 +137,19 @@ void getfuncPtrs::getPhiNodeFuncptr(PHINode *phi_node) {
 };
 
 void getfuncPtrs::getCallreturnFuncptr(CallInst *callinst) {
-
   // 首先判断被调用的函数指向谁
   getfuncPtrs getfuncptrs(callinst);
   std::set<Function *> call_list = getfuncptrs.analysis();
-  for (auto func : call_list) {
-    // llvm::errs() << "callreturn: " << func->getName() << "\n";
-  }
-  // 保存call value，用于后续恢复
-  Value *originCallValue = callinst->getCalledValue();
-  // 知道被调用的函数是谁后判断函数中的返回值指向谁
+
+  this->callstack.push(callinst);
   for (Function *callee : call_list) {
     callinst->setCalledFunction(callee);
     for (inst_iterator inst = inst_begin(callee); inst != inst_end(callee); inst++) {
       if (ReturnInst *ret = dyn_cast<ReturnInst>(&*inst)) {
-        // llvm::errs() << "ret-inst: " << *ret << "\n";
         Value *ret_val = ret->getReturnValue();
         if (Function *func = dyn_cast<Function>(ret_val)) {
           this->getDirectFuncptr(func);
         } else if (Argument *argument = dyn_cast<Argument>(ret_val)) {
-          // llvm::errs() << "argument: " << *argument << "\n";
           this->getArgFuncptr(argument);
         } else if (PHINode *phi_node = dyn_cast<PHINode>(ret_val)) {
           this->getPhiNodeFuncptr(phi_node);
@@ -149,19 +161,12 @@ void getfuncPtrs::getCallreturnFuncptr(CallInst *callinst) {
       }
     }
   }
-  // 创建一个新的CallInst来替换原始的CallInst
-  std::vector<Value *> args(callinst->arg_begin(), callinst->arg_end());
-  CallInst *newCallInst = CallInst::Create(originCallValue, args, "", callinst);
-
-  // 用新的CallInst替换原始的CallInst
-  callinst->replaceAllUsesWith(newCallInst);
-  callinst->eraseFromParent();
 };
 
 void getfuncPtrs::getDirectCallee(CallInst *callinst) {
   Function *callee = callinst->getCalledFunction();
   assert(callee != NULL);
-  getDirectFuncptr(callee);
+  this->getDirectFuncptr(callee);
 };
 
 void getfuncPtrs::getIndirectCallee(CallInst *callinst) {
