@@ -35,13 +35,13 @@ llvm-dis a.opt.bc -o a.opt.ll
 2. 递归嵌套怎么处理：
     1. direct function call
     2. 调用的函数对象取决于phi
-    3. 调用的函数对象取决于可能的arg实参传入
+    3. 调用的函数对象取决于可能的arg实参传入。如果此时调用栈不为空，就说明这个参数是在指定地方被调用的。否则，分析所有可能得调用点。
     4. 调用的函数来自call return的返回值，
         - 这里call的函数不确定，可能是直接的function，可能是phi结果，可能是call return，还可能是arg
         - 另外call return中的来源有可能又递归来自于这四种
 
 # 未过
-test13：查找arg的实参传入时，没有找到call指令，而是找到了phi指令，call指令是调用phi指令的结果
-test17：没办法查找到goo_ptr返回值
-test18：
-test19：
+~~test13~~：查找arg的实参传入时，没有找到call指令，而是找到了phi指令，call指令是调用phi指令的结果
+~~test17~~：没办法查找到goo_ptr返回值，原因在于在被调用函数clever中，无法找到goo_ptr这个调用对象（不认识goo_ptr实际上有可能是clever），从而找不到传入的实参是谁
+~~test18~~：没办法查找到goo_ptr返回值，原因在于在被调用函数foo中，无法找到goo_ptr这个调用对象（同17的问题）
+~~test19~~：clever1中有两个goo_ptr调用同一个函数，必须记录调用栈才能找到传入的实参是谁
